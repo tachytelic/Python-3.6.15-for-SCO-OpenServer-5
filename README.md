@@ -22,11 +22,15 @@ Just want to run Python 3.6 on your SCO box? Skip to **[Install](#install)**.
 This is the most modern Python that's tractable on SCO. Newer versions hit
 hard walls:
 
-- **Python 3.7+** — PEP 539 rewrote thread-local storage to use C11
-  `_Thread_local`, used pervasively across the interpreter. GCC 3.4.6
-  (the newest available C99 compiler for SCO) doesn't emit C11 TLS;
-  bumping the toolchain is a separate, multi-week project.
-- **Python 3.8+** — also depends on C11 features.
+- **Python 3.7+** — threading. 3.7 removed the `--without-threads`
+  configure option, so the interpreter has to have a working
+  `pthread_create`. OpenServer's libc has none, and the only
+  implementation on the box is GNU Pth's cooperative emulation: no
+  preemption, and one blocking syscall stops every thread. That is the
+  wall, and it is a platform limit rather than a compiler one. C11
+  thread-local storage, which PEP 539 brought in, is *not* the obstacle:
+  it works on 5.0.7 when built with a modern cross compiler.
+- **Python 3.8+** — the same wall, with more C11 on top of it.
 
 Python 3.5 and 3.6 needed POSIX.1-2001 real-time clocks (`clock_gettime`,
 `clock_getres`, `clockid_t`) which SCO doesn't provide either, but those
