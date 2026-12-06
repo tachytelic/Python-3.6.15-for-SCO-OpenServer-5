@@ -19,18 +19,25 @@ Just want to run Python 3.6 on your SCO box? Skip to **[Install](#install)**.
 
 ## Why 3.6 specifically?
 
-This is the most modern Python that's tractable on SCO. Newer versions hit
-hard walls:
+This is the most modern Python that needs **no threading library on the
+box**, which is why it is still here.
 
-- **Python 3.7+** — threading. 3.7 removed the `--without-threads`
-  configure option, so the interpreter has to have a working
-  `pthread_create`. OpenServer's libc has none, and the only
-  implementation on the box is GNU Pth's cooperative emulation: no
-  preemption, and one blocking syscall stops every thread. That is the
-  wall, and it is a platform limit rather than a compiler one. C11
-  thread-local storage, which PEP 539 brought in, is *not* the obstacle:
-  it works on 5.0.7 when built with a modern cross compiler.
-- **Python 3.8+** — the same wall, with more C11 on top of it.
+It used to be the most modern Python that was tractable at all. The wall was
+threading: 3.7 removed the `--without-threads` configure option, so the
+interpreter has to have a working `pthread_create`, and OpenServer's libc
+exports none. C11 thread-local storage, which PEP 539 brought in, was never
+the obstacle; it works on 5.0.7 with a modern cross compiler.
+
+**That wall is down.** Python 3.7.17 now runs threaded on 5.0.7 against a
+native port of FSU pthreads 3.14, with real `threading`,
+`concurrent.futures` and a running asyncio event loop. It needs nothing
+extra at runtime, because the threads library is linked statically into the
+interpreter. It is at
+[Python-3.7.17-for-SCO-OpenServer-5](https://github.com/tachytelic/Python-3.7.17-for-SCO-OpenServer-5).
+
+Stay on 3.6 if you want the smaller install, or if `--without-threads`
+behaviour is what you actually want: nothing in this build can be stalled by
+a thread, because there are none. 3.8 and later are untried.
 
 Python 3.5 and 3.6 needed POSIX.1-2001 real-time clocks (`clock_gettime`,
 `clock_getres`, `clockid_t`) which SCO doesn't provide either, but those
