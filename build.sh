@@ -165,7 +165,11 @@ find "$SCRIPT_DIR/py_install" -name "*.so" -exec strip {} \; 2>/dev/null
 # this platform its compileall step can die part way through with SIGSEGV, at
 # a different point on each run, and gmake install then reports an error and
 # leaves the tree only partly compiled.  The same happens with the published
-# 3.6.15 binary, so it is the platform and not this build.  A missing .pyc is
+# 3.6.15 binary on the same input, so it is the platform and not this build;
+# the published tarball came out complete at the plain level regardless, and
+# about seven tenths complete at the two optimised levels, but a rebuild is
+# not so lucky, and the previous commit message overstated that.  A missing
+# .pyc is
 # not fatal, since the interpreter writes one on first import, but it makes a
 # fresh install slow to start and caches nothing at all where the install
 # directory is read only.  compileall skips what is already done, so each
