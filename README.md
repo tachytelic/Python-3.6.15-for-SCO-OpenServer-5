@@ -262,11 +262,43 @@ changes:
    adds no-op stubs for `PyGILState_Ensure`/`Release`/`GetThisThreadState`
    that 3.6 leaks into `--without-threads` builds (regression vs. 3.4).
 
-The build script also makes three post-configure tweaks: disabling
-`HAVE_KQUEUE` in `pyconfig.h`, replacing `-std=c99` with `-std=gnu99`
-in the Makefile, and injecting the `clockid_t` typedef + `CLOCK_*`
-macros + `HAVE_CLOCK_GETTIME` into `pyconfig.h` so the rest of CPython
-sees the synthesized clock API as native.
+The build script also makes four post-configure tweaks: disabling
+`HAVE_KQUEUE` in `pyconfig.h`, disabling `HAVE_WCSFTIME` there too (see
+below), replacing `-std=c99` with `-std=gnu99` in the Makefile, and
+injecting the `clockid_t` typedef + `CLOCK_*` macros +
+`HAVE_CLOCK_GETTIME` into `pyconfig.h` so the rest of CPython sees the
+synthesized clock API as native.
+
+### SCO's `wcsftime` is unusable, and it silently empties `strftime`
+
+`configure` finds `wcsftime()` in OpenServer's libc, and `time_strftime()`
+then uses it in place of `strftime()`. SCO's `wcsftime` returns 0 for most
+real format strings, and CPython turns a 0 return into an empty string
+rather than an error, so `time.strftime` and `datetime.strftime` hand back
+nothing at all for most of what anyone would write:
+
+| format | result |
+|---|---|
+| `"%Y"` | `"2026"` |
+| `"%Y-%m-%d"` | `""` |
+| `"%H:%M"` | `""` |
+| `"%Y-%m-%dT%H:%M:%S"` | `""` |
+| `"%%"` | `"%"` |
+| `"%c"`, `"%x"`, `"%X"`, `"%A"`, `"%B"`, `"%j"`, `"%p"`, `"%Z"` | correct |
+
+The pattern is that a format survives only while it holds a single
+conversion specification with no text before it: `"%Y-"` gives `"2026-"`
+but `"-%Y"` and `"%Y%m"` both give `""`. libc's `strftime` is correct for
+every one of these against the same `struct tm`, so this is `wcsftime`
+alone, and `datetime.strftime` is affected because it goes through
+`time.strftime`. `isoformat()` does not.
+
+Undefining `HAVE_WCSFTIME` sends the module back to `strftime` and the
+results are then correct throughout. CPython already does exactly this for
+Windows in `Modules/timemodule.c`, over a narrower fault of the same kind.
+Anything else built on this platform that reaches for `wcsftime` should do
+the same: a C caller gets either a 0 return or a crash, depending on the
+program, and never a usable result.
 
 ## Repository layout
 

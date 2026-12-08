@@ -92,18 +92,29 @@ CPPFLAGS="-I/usr/local/include -I/usr/local/ssl/include" \
 LDFLAGS="-L/usr/local/lib -L/usr/local/ssl/lib" \
 ./configure --prefix="$SCRIPT_DIR/py_install" --without-pymalloc --without-threads
 
-# Three post-configure tweaks:
+# Four post-configure tweaks:
 # 1. Disable HAVE_KQUEUE — SCO has <sys/event.h> from some package but the
 #    kqueue API is incomplete; without this, Modules/selectmodule.c won't
 #    compile and the select extension is silently dropped.
 # 2. Replace -std=c99 with -std=gnu99 — strict C99 mode hides POSIX
 #    declarations like struct sigaction on SCO's headers.
-# 3. Inject SCO clock shim into pyconfig.h — Python 3.6 uses
+# 3. Disable HAVE_WCSFTIME. configure finds wcsftime() in OpenServer's libc
+#    and time_strftime() then uses it in place of strftime(). SCO's
+#    wcsftime returns 0 for most real format strings, and CPython turns a 0
+#    return into an empty string with no error, so time.strftime and
+#    datetime.strftime silently produce nothing: "%Y" gives "2026" but
+#    "%Y-%m-%d" and "%H:%M" both give "". The same formats against the same
+#    struct tm are correct through strftime, so this is wcsftime alone.
+#    CPython already does exactly this for Windows in
+#    Modules/timemodule.c, for a narrower wcsftime fault.
+# 4. Inject SCO clock shim into pyconfig.h — Python 3.6 uses
 #    clock_gettime/clock_getres/clockid_t which SCO doesn't provide.
 #    Pair this with the implementation appended to Python/pytime.c
 #    by the patch above.
 echo "Post-configure tweaks..."
 sed "s|^#define HAVE_KQUEUE 1\$|/* #undef HAVE_KQUEUE */|" pyconfig.h > pyconfig.h.new
+mv pyconfig.h.new pyconfig.h
+sed "s|^#define HAVE_WCSFTIME 1\$|/* #undef HAVE_WCSFTIME */|" pyconfig.h > pyconfig.h.new
 mv pyconfig.h.new pyconfig.h
 sed "s|-std=c99|-std=gnu99|g" Makefile > Makefile.new
 mv Makefile.new Makefile
@@ -139,11 +150,50 @@ echo "Compiling (long — go make tea)..."
 gmake
 
 echo "Installing to $SCRIPT_DIR/py_install/..."
+# umask 022, because root's default here is 0077 and the install copies what
+# it stats.  Without this the byte-compiled .pyc files land mode 0600 and the
+# __pycache__ directories 0700, so every user but root silently gets no
+# bytecode cache at all.
+umask 022
 gmake -s install || true   # ensurepip step may fail (urandom-related); install itself is OK
 
 echo "Stripping binaries..."
 strip "$SCRIPT_DIR/py_install/bin/python3.6" 2>/dev/null || true
 find "$SCRIPT_DIR/py_install" -name "*.so" -exec strip {} \; 2>/dev/null
+
+# Byte-compile the standard library.  gmake install does this itself, but on
+# this platform its compileall step can die part way through with SIGSEGV, at
+# a different point on each run, and gmake install then reports an error and
+# leaves the tree only partly compiled.  The same happens with the published
+# 3.6.15 binary, so it is the platform and not this build.  A missing .pyc is
+# not fatal, since the interpreter writes one on first import, but it makes a
+# fresh install slow to start and caches nothing at all where the install
+# directory is read only.  compileall skips what is already done, so each
+# pass resumes where the last one stopped: loop until a pass adds nothing.
+echo "Byte-compiling the standard library..."
+PYLIB="$SCRIPT_DIR/py_install/lib/python3.6"
+for opt in "" -O -OO; do
+    n=0
+    while [ $n -lt 12 ]; do
+        before=`find "$PYLIB" -name "*.pyc" | wc -l`
+        "$SCRIPT_DIR/py_install/bin/python3" $opt -m compileall -q "$PYLIB" \
+            > /dev/null 2>&1 || true
+        after=`find "$PYLIB" -name "*.pyc" | wc -l`
+        n=`expr $n + 1`
+        if [ "$before" = "$after" ]; then
+            break
+        fi
+    done
+done
+rm -f core
+echo "  `find "$PYLIB" -name '*.pyc' | wc -l` .pyc files for `find "$PYLIB" -name '*.py' | wc -l` sources"
+
+# Belt and braces on the modes, in case the umask above was overridden.  Add
+# read for group and other without touching any execute bit, so binaries and
+# directories keep theirs.  Two lib2to3 grammar pickles are written at first
+# use and land 0600 the same way the .pyc files do.
+find "$SCRIPT_DIR/py_install" -type d -exec chmod go+rx {} \; 2>/dev/null
+find "$SCRIPT_DIR/py_install" -type f -exec chmod go+r {} \; 2>/dev/null
 
 # Wire up an HTTPS-capable CA bundle.
 # OpenSSL's compile-time default cafile is /usr/local/ssl/cert.pem (where
@@ -172,4 +222,5 @@ echo
 echo "Built: $SCRIPT_DIR/py_install/"
 echo "Test it: $SCRIPT_DIR/py_install/bin/python3 --version"
 echo
-echo "To package: gtar czf python-${VERSION}-sco.tar.gz py_install"
+echo "To package, matching the layout of the published tarball:"
+echo "  mv py_install install && gtar czf python-${VERSION}-sco.tar.gz install"
